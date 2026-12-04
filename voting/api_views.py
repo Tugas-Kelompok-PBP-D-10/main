@@ -45,11 +45,21 @@ def recipe_vote(request, recipe_id):
     )
 
 
-@api_view(["POST"])
+@api_view(["GET", "HEAD", "POST"])
 @authentication_classes([SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def recipe_bookmark(request, recipe_id):
     recipe = get_object_or_404(Recipe, pk=recipe_id)
+
+    # GET: status bookmark saja (dipakai widget Flutter untuk kartu resep), tidak mengubah data.
+    if request.method in ("GET", "HEAD"):
+        return Response({
+            "bookmarked": Bookmark.objects.filter(
+                user=request.user, recipe=recipe,
+            ).exists(),
+            "bookmark_count": user_bookmark_count(request.user),
+        })
+
     bookmarked = toggle_bookmark_service(request.user, recipe)
     return Response({
         "bookmarked": bookmarked,
