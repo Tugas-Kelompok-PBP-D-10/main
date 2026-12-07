@@ -22,10 +22,14 @@ from .services import (
 )
 from .services import toggle_bookmark as toggle_bookmark_service
 from .views import PAGE_SIZE, SORT_ORDERING
+from rest_framework.authentication import (
+    TokenAuthentication,
+    SessionAuthentication,
+)
 
 
 @api_view(["GET", "HEAD", "POST", "DELETE"])
-@authentication_classes([TokenAuthentication])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAuthenticatedOrReadOnly])
 def recipe_vote(request, recipe_id):
     recipe = get_object_or_404(Recipe, pk=recipe_id)
@@ -47,7 +51,7 @@ def recipe_vote(request, recipe_id):
 
 
 @api_view(["GET", "HEAD", "POST"])
-@authentication_classes([TokenAuthentication])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def recipe_bookmark(request, recipe_id):
     recipe = get_object_or_404(Recipe, pk=recipe_id)
@@ -69,7 +73,7 @@ def recipe_bookmark(request, recipe_id):
 
 
 @api_view(["GET", "HEAD", "DELETE"])
-@authentication_classes([TokenAuthentication])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
 @permission_classes([IsAuthenticated])
 def bookmark_list(request):
     if request.method == "DELETE":
