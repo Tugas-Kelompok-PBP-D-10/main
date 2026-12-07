@@ -7,3 +7,4 @@ django-allauth[socialaccount]~=65.19
 Pillow
 djangorestframework~=3.18.3
 djangorestframework-simplejwt
+django-cors-headers
