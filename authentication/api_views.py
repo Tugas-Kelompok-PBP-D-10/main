@@ -1,15 +1,8 @@
-
-from django.contrib.auth import login as auth_login
-from django.contrib.auth import logout as auth_logout
-from django.contrib.auth.forms import AuthenticationForm
-from django.middleware.csrf import get_token
-from django.views.decorators.csrf import csrf_protect
-
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 
 from rest_framework import status
-from rest_framework.authentication import SessionAuthentication
+from rest_framework.authentication import TokenAuthentication
 from rest_framework.decorators import (
     api_view,
     authentication_classes,
@@ -21,22 +14,20 @@ from rest_framework.response import Response
 from .forms import RegisterForm
 
 
-# Mengambil CSRF token untuk autentikasi berbasis session
-@api_view(["GET"])
-@authentication_classes([SessionAuthentication])
-@permission_classes([AllowAny])
-def csrf_api(request):
-    return Response({
-        "csrf_token": get_token(request._request)
-    })
-
-
-# API Register
 @api_view(["POST"])
-@authentication_classes([SessionAuthentication])
+@authentication_classes([])
 @permission_classes([AllowAny])
-@csrf_protect
 def register_api(request):
+    if request.data.get("privacy_consent") is not True:
+        return Response({
+            "success": False,
+            "errors": {
+                "privacy_consent": [
+                    "Persetujuan penggunaan data akun wajib diberikan."
+                ],
+            },
+        }, status=status.HTTP_400_BAD_REQUEST)
+
     form = RegisterForm(request.data)
 
     if form.is_valid():
@@ -54,49 +45,8 @@ def register_api(request):
     }, status=status.HTTP_400_BAD_REQUEST)
 
 
-# API Login
-@api_view(["POST"])
-@authentication_classes([SessionAuthentication])
-@permission_classes([AllowAny])
-@csrf_protect
-def login_api(request):
-    form = AuthenticationForm(
-        request._request,
-        data=request.data
-    )
-
-    if form.is_valid():
-        user = form.get_user()
-        auth_login(request._request, user)
-
-        return Response({
-            "success": True,
-            "message": "Login berhasil.",
-            "username": user.username,
-        })
-
-    return Response({
-        "success": False,
-        "errors": dict(form.errors),
-    }, status=status.HTTP_400_BAD_REQUEST)
-
-
-# API Logout
-@api_view(["POST"])
-@authentication_classes([SessionAuthentication])
-@permission_classes([IsAuthenticated])
-def logout_api(request):
-    auth_logout(request._request)
-
-    return Response({
-        "success": True,
-        "message": "Logout berhasil.",
-    })
-
-
-# API Profile
 @api_view(["GET"])
-@authentication_classes([SessionAuthentication])
+@authentication_classes([TokenAuthentication])
 @permission_classes([IsAuthenticated])
 def profile_api(request):
     user = request.user
@@ -119,3 +69,12 @@ def profile_api(request):
         "email_verified": email_verified,
         "google_connected": google_connected,
     })
+
+
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def logout_api(request):
+    request.auth.delete()
+
+    return Response(status=status.HTTP_204_NO_CONTENT)
