@@ -2,6 +2,7 @@ from django.core.paginator import Paginator
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.authentication import SessionAuthentication
+from rest_framework.authentication import TokenAuthentication
 from rest_framework.decorators import (
     api_view, authentication_classes, permission_classes,
 )
@@ -24,7 +25,7 @@ from .views import PAGE_SIZE, SORT_ORDERING
 
 
 @api_view(["GET", "HEAD", "POST", "DELETE"])
-@authentication_classes([SessionAuthentication])
+@authentication_classes([TokenAuthentication])
 @permission_classes([IsAuthenticatedOrReadOnly])
 def recipe_vote(request, recipe_id):
     recipe = get_object_or_404(Recipe, pk=recipe_id)
@@ -46,7 +47,7 @@ def recipe_vote(request, recipe_id):
 
 
 @api_view(["GET", "HEAD", "POST"])
-@authentication_classes([SessionAuthentication])
+@authentication_classes([TokenAuthentication])
 @permission_classes([IsAuthenticated])
 def recipe_bookmark(request, recipe_id):
     recipe = get_object_or_404(Recipe, pk=recipe_id)
@@ -68,7 +69,7 @@ def recipe_bookmark(request, recipe_id):
 
 
 @api_view(["GET", "HEAD", "DELETE"])
-@authentication_classes([SessionAuthentication])
+@authentication_classes([TokenAuthentication])
 @permission_classes([IsAuthenticated])
 def bookmark_list(request):
     if request.method == "DELETE":
