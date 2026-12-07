@@ -2,6 +2,8 @@ from django.urls import path
 from .api_views import RecipeListAPIView, RecipeDetailAPIView
 from . import views
 
+
+
 app_name = "recipe"
 
 urlpatterns = [

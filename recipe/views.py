@@ -27,6 +27,21 @@ from tracker.integrations import (
     complete_recipe_cooking,
 )
 
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+)
+
+from rest_framework.authentication import (
+    TokenAuthentication,
+    SessionAuthentication,
+)
+
+from rest_framework.permissions import (
+    IsAuthenticated,
+    AllowAny,
+)
 
 
 
@@ -331,7 +346,12 @@ def spoonacular_recipe_search_api(request):
     return JsonResponse(result)
 
 
-@require_GET
+@api_view(["GET"])
+@authentication_classes([
+    TokenAuthentication,
+    SessionAuthentication,
+])
+@permission_classes([AllowAny])
 def spoonacular_recipe_detail_api(request, spoonacular_id):
     result = get_spoonacular_recipe_detail(spoonacular_id)
     if result.get("status") != "ok" or not result.get("data"):
@@ -356,8 +376,12 @@ def spoonacular_recipe_detail_api(request, spoonacular_id):
     }
     return JsonResponse(payload)
 
-
-@require_GET
+@api_view(["GET"])
+@authentication_classes([
+    TokenAuthentication,
+    SessionAuthentication,
+])
+@permission_classes([AllowAny])
 def recipe_detail_api(request, recipe_id):
     recipe = _get_recipe_for_request(request, recipe_id)
     if recipe is None:
@@ -367,7 +391,12 @@ def recipe_detail_api(request, recipe_id):
     return JsonResponse(payload)
 
 
-@require_GET
+@api_view(["GET"])
+@authentication_classes([
+    TokenAuthentication,
+    SessionAuthentication,
+])
+@permission_classes([AllowAny])
 def recipe_interaction_status(request, recipe_id):
     recipe = _get_recipe_for_request(request, recipe_id)
     if recipe is None:
@@ -375,7 +404,12 @@ def recipe_interaction_status(request, recipe_id):
     return JsonResponse(_interaction_payload(request.user, recipe))
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([
+    TokenAuthentication,
+    SessionAuthentication,
+])
+@permission_classes([IsAuthenticated])
 def record_recipe_view(request, recipe_id):
     authentication_error = _authentication_error(request)
     if authentication_error:
@@ -397,27 +431,18 @@ def record_recipe_view(request, recipe_id):
 
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([
+    TokenAuthentication,
+    SessionAuthentication,
+])
+@permission_classes([IsAuthenticated])
 def complete_recipe(request, recipe_id):
     authentication_error = _authentication_error(request)
     if authentication_error:
         return authentication_error
 
-    if request.content_type != "application/json":
-        return _json_error(
-            "invalid_confirmation",
-            "Konfirmasi harus dalam format JSON.",
-            400,
-        )
-
-    try:
-        payload = json.loads(request.body or b"{}")
-    except (TypeError, ValueError):
-        return _json_error(
-            "invalid_confirmation",
-            "Data konfirmasi tidak valid.",
-            400,
-        )
+    payload = request.data
 
     if not isinstance(payload, dict) or payload.get("confirmed") is not True:
         return _json_error(
@@ -519,27 +544,18 @@ def complete_recipe(request, recipe_id):
     return JsonResponse(response_data)
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([
+    TokenAuthentication,
+    SessionAuthentication,
+])
+@permission_classes([IsAuthenticated])
 def complete_spoonacular_recipe(request, spoonacular_id):
     authentication_error = _authentication_error(request)
     if authentication_error:
         return authentication_error
 
-    if request.content_type != "application/json":
-        return _json_error(
-            "invalid_confirmation",
-            "Konfirmasi harus dalam format JSON.",
-            400,
-        )
-
-    try:
-        payload = json.loads(request.body or b"{}")
-    except (TypeError, ValueError):
-        return _json_error(
-            "invalid_confirmation",
-            "Data konfirmasi tidak valid.",
-            400,
-        )
+    payload = request.data
 
     if not isinstance(payload, dict) or payload.get("confirmed") is not True:
         return _json_error(
