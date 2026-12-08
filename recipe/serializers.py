@@ -7,6 +7,7 @@ class RecipeSerializer(serializers.ModelSerializer):
         model = Recipe
         fields = [
             "id",
+            "spoonacular_id",
             "title",
             "description",
             "preparation_time",

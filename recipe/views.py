@@ -38,10 +38,7 @@ from rest_framework.authentication import (
     SessionAuthentication,
 )
 
-from rest_framework.permissions import (
-    IsAuthenticated,
-    AllowAny,
-)
+from rest_framework.permissions import AllowAny
 
 
 
@@ -409,7 +406,7 @@ def recipe_interaction_status(request, recipe_id):
     TokenAuthentication,
     SessionAuthentication,
 ])
-@permission_classes([IsAuthenticated])
+@permission_classes([AllowAny])
 def record_recipe_view(request, recipe_id):
     authentication_error = _authentication_error(request)
     if authentication_error:
@@ -436,7 +433,7 @@ def record_recipe_view(request, recipe_id):
     TokenAuthentication,
     SessionAuthentication,
 ])
-@permission_classes([IsAuthenticated])
+@permission_classes([AllowAny])
 def complete_recipe(request, recipe_id):
     authentication_error = _authentication_error(request)
     if authentication_error:
@@ -549,7 +546,7 @@ def complete_recipe(request, recipe_id):
     TokenAuthentication,
     SessionAuthentication,
 ])
-@permission_classes([IsAuthenticated])
+@permission_classes([AllowAny])
 def complete_spoonacular_recipe(request, spoonacular_id):
     authentication_error = _authentication_error(request)
     if authentication_error:
