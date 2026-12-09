@@ -46,9 +46,9 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 def make_recipe_snapshot(recipe):
     def convert_nutrient(value, field):
         if value is None:
-            raise ValueError(
-                f"Data {field} pada resep belum tersedia."
-            )
+            # CookingLog requires numeric fields, but an unknown nutrient must
+            # not prevent the cooking activity itself from entering Tracker.
+            return 0
 
         number = Decimal(str(value))
 
@@ -601,16 +601,12 @@ def complete_spoonacular_recipe(request, spoonacular_id):
         item = nutrition_data.get(name)
 
         if not isinstance(item, dict):
-            raise ValueError(
-                f"Data nutrisi {name} belum tersedia."
-            )
+            return 0
 
         value = item.get("value")
 
         if value is None:
-            raise ValueError(
-                f"Data nutrisi {name} belum tersedia."
-            )
+            return 0
 
         try:
             number = Decimal(str(value))

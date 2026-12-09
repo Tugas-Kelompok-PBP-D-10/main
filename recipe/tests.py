@@ -16,6 +16,7 @@ from django.db import IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import get_random_string
 from PIL import Image
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
@@ -1094,9 +1095,10 @@ class RecipeInteractionTests(TestCase):
         self.assertEqual(second_response.json()["completed_at"], first_completed_at)
         self.assertEqual(second_response.json()["cooking_count"], 1)
         self.assertEqual(third_response.json()["cooking_count"], 2)
-        self.assertFalse(third_response.json()["tracker_recorded"])
+        self.assertTrue(third_response.json()["tracker_recorded"])
         self.assertEqual(RecipeInteraction.objects.count(), 1)
         self.assertEqual(RecipeCookingEvent.objects.filter(user=self.user, recipe=self.recipe).count(), 2)
+        self.assertEqual(CookingLog.objects.filter(user=self.user, recipe_name=self.recipe.title).count(), 2)
 
     def test_completion_records_tracker_cooking_log_once(self):
         self.client.force_login(self.user)
@@ -1134,6 +1136,104 @@ class RecipeInteractionTests(TestCase):
         self.assertEqual(log.protein_g, 16)
         self.assertEqual(log.carbs_g, 40)
         self.assertEqual(log.fat_g, 11)
+
+    def test_web_session_and_flutter_token_completions_appear_in_tracker_history(self):
+        web_client = Client(enforce_csrf_checks=True)
+        web_client.force_login(self.user)
+        csrf_secret = get_random_string(32)
+        web_client.cookies["csrftoken"] = csrf_secret
+
+        detail = web_client.get(reverse("recipe:api_detail", args=(self.recipe.pk,)))
+        self.assertEqual(detail.status_code, 200)
+
+        web_request_id = str(uuid.uuid4())
+        web_response = web_client.post(
+            self.complete_url,
+            data=json.dumps({"confirmed": True, "request_id": web_request_id}),
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf_secret,
+        )
+        self.assertEqual(web_response.status_code, 200, web_response.content)
+        self.assertTrue(web_response.json()["tracker_recorded"])
+        self.assertEqual(
+            CookingLog.objects.filter(user=self.user, request_id=web_request_id).count(),
+            1,
+        )
+
+        tracker_page = web_client.get(reverse("tracker:tracker"))
+        web_history = web_client.get(reverse("tracker:history_api"))
+        self.assertEqual(tracker_page.status_code, 200)
+        self.assertContains(tracker_page, "Cooking History")
+        self.assertEqual(web_history.status_code, 200)
+        self.assertEqual(len(web_history.json()["history"]), 1)
+        self.assertEqual(web_history.json()["history"][0]["recipe_name"], self.recipe.title)
+
+        token = Token.objects.create(user=self.user)
+        flutter_client = APIClient()
+        flutter_client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        flutter_request_id = str(uuid.uuid4())
+        flutter_payload = {"confirmed": True, "request_id": flutter_request_id}
+        flutter_response = flutter_client.post(self.complete_url, flutter_payload, format="json")
+        flutter_retry = flutter_client.post(self.complete_url, flutter_payload, format="json")
+        flutter_history = flutter_client.get(reverse("tracker:history_api"))
+
+        self.assertEqual(flutter_response.status_code, 200, flutter_response.content)
+        self.assertTrue(flutter_response.json()["tracker_recorded"])
+        self.assertEqual(flutter_retry.status_code, 200)
+        self.assertEqual(flutter_history.status_code, 200)
+        self.assertEqual(len(flutter_history.json()["history"]), 2)
+        self.assertEqual(
+            CookingLog.objects.filter(user=self.user, recipe_name=self.recipe.title).count(),
+            2,
+        )
+        self.assertEqual(
+            RecipeCookingEvent.objects.filter(user=self.user, recipe=self.recipe).count(),
+            2,
+        )
+        self.assertTrue(
+            CookingLog.objects.filter(user=self.user, request_id=flutter_request_id).exists()
+        )
+        self.assertEqual(
+            CookingLog.objects.get(user=self.user, request_id=flutter_request_id).protein_g,
+            0,
+        )
+
+        other_user = get_user_model().objects.create_user(username="unrelated-history-user")
+        other_token = Token.objects.create(user=other_user)
+        other_client = APIClient()
+        other_client.credentials(HTTP_AUTHORIZATION=f"Token {other_token.key}")
+        other_history = other_client.get(reverse("tracker:history_api"))
+        self.assertEqual(other_history.status_code, 200)
+        self.assertEqual(other_history.json()["history"], [])
+
+    @patch("recipe.views.get_spoonacular_recipe_detail")
+    def test_flutter_spoonacular_completion_records_activity_without_nutrition(self, get_detail):
+        get_detail.return_value = {
+            "status": "ok",
+            "data": {
+                "recipe": {"title": "Sup Spoonacular QC"},
+                "nutrition": {},
+            },
+        }
+        token = Token.objects.create(user=self.user)
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        request_id = str(uuid.uuid4())
+        url = reverse("recipe:api_spoonacular_complete", args=(987654321,))
+        payload = {"confirmed": True, "request_id": request_id}
+
+        first = client.post(url, payload, format="json")
+        retry = client.post(url, payload, format="json")
+        history = client.get(reverse("tracker:history_api"))
+
+        self.assertEqual(first.status_code, 200, first.content)
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(history.status_code, 200)
+        self.assertEqual(len(history.json()["history"]), 1)
+        self.assertEqual(history.json()["history"][0]["recipe_name"], "Sup Spoonacular QC")
+        log = CookingLog.objects.get(user=self.user, request_id=request_id)
+        self.assertEqual((log.protein_g, log.carbs_g, log.fat_g, log.calories), (0, 0, 0, 0))
+        get_detail.assert_called_once_with(987654321)
 
     def test_cooking_history_is_separate_for_each_user(self):
         other_user = get_user_model().objects.create_user(username="second-recipe-user")
