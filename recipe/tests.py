@@ -17,6 +17,9 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APIClient
+from tracker.models import CookingLog
 from voting.models import Bookmark
 
 from .forms import RecipeAdminForm
@@ -497,7 +500,56 @@ class RecipeSubmissionTests(TestCase):
         response = self.client.post(self.url, self.payload)
 
         self.assertEqual(response.status_code, 401)
+        self.assertIn("login_url", response.json())
         self.assertEqual(Recipe.objects.count(), 0)
+
+    @patch(
+        "recipe.views.calculate_and_store_recipe_nutrition",
+        return_value={"status": "not_configured", "updated": []},
+    )
+    def test_token_authenticated_multipart_submission_does_not_require_csrf(
+        self, _nutrition
+    ):
+        token = Token.objects.create(user=self.user)
+        client = APIClient(enforce_csrf_checks=True)
+        client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+        response = client.post(self.url, self.payload, format="multipart")
+
+        self.assertEqual(response.status_code, 201, response.content)
+        recipe = Recipe.objects.get(pk=response.json()["recipe"]["id"])
+        self.assertEqual(recipe.author, self.user)
+        self.assertEqual(recipe.title, self.payload["title"])
+        self.assertEqual(recipe.servings, 4)
+        self.assertEqual(recipe.instructions.splitlines(), ["Potong ayam.", "Bakar hingga matang."])
+
+    @patch(
+        "recipe.views.calculate_and_store_recipe_nutrition",
+        return_value={"status": "not_configured", "updated": []},
+    )
+    def test_session_authenticated_submission_requires_and_accepts_csrf(
+        self, _nutrition
+    ):
+        client = APIClient(enforce_csrf_checks=True)
+        client.force_login(self.user)
+
+        without_csrf = client.post(self.url, self.payload, format="multipart")
+        self.assertEqual(without_csrf.status_code, 403)
+
+        client.get(reverse("recipe:home"))
+        csrf_token = client.cookies["csrftoken"].value
+        response = client.post(
+            self.url,
+            self.payload,
+            format="multipart",
+            HTTP_X_CSRFTOKEN=csrf_token,
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        self.assertEqual(
+            Recipe.objects.get(pk=response.json()["recipe"]["id"]).author,
+            self.user,
+        )
 
     @patch(
         "recipe.views.calculate_and_store_recipe_nutrition",
@@ -637,6 +689,27 @@ class RecipeSubmissionTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("ingredients", response.json()["errors"])
+        self.assertEqual(Recipe.objects.count(), 0)
+
+    def test_required_submission_fields_are_rejected_when_blank(self):
+        self.client.force_login(self.user)
+        invalid_values = {
+            "title": "",
+            "servings": "",
+            "ingredients": "[]",
+            "instructions": "",
+        }
+
+        for field, value in invalid_values.items():
+            with self.subTest(field=field):
+                response = self.client.post(
+                    self.url,
+                    {**self.payload, field: value},
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()["errors"])
+
         self.assertEqual(Recipe.objects.count(), 0)
 
     def test_uploaded_image_is_validated_and_attached_to_the_recipe(self):
@@ -932,12 +1005,26 @@ class RecipeInteractionTests(TestCase):
     def test_anonymous_user_can_read_empty_status_but_cannot_write(self):
         status = self.client.get(self.status_url)
         response = self.client.post(self.view_url)
+        completion = self.client.post(self.complete_url)
+        external_completion = self.client.post(
+            reverse("recipe:api_spoonacular_complete", args=(12345,))
+        )
 
         self.assertEqual(status.status_code, 200)
         self.assertFalse(status.json()["authenticated"])
         self.assertFalse(status.json()["viewed"])
-        self.assertEqual(response.status_code, 401)
-        self.assertIn("/login/?next=%2Frecipe%2F", response.json()["login_url"])
+        for write_response in (response, completion, external_completion):
+            self.assertEqual(write_response.status_code, 401)
+            self.assertEqual(
+                write_response.json()["error"]["code"],
+                "authentication_required",
+            )
+            self.assertIn(
+                "/login/?next=%2Frecipe%2F",
+                write_response.json()["login_url"],
+            )
+        self.assertFalse(RecipeInteraction.objects.exists())
+        self.assertFalse(RecipeCookingEvent.objects.exists())
 
     def test_view_is_recorded_once_and_status_is_available(self):
         self.client.force_login(self.user)
@@ -1010,6 +1097,43 @@ class RecipeInteractionTests(TestCase):
         self.assertFalse(third_response.json()["tracker_recorded"])
         self.assertEqual(RecipeInteraction.objects.count(), 1)
         self.assertEqual(RecipeCookingEvent.objects.filter(user=self.user, recipe=self.recipe).count(), 2)
+
+    def test_completion_records_tracker_cooking_log_once(self):
+        self.client.force_login(self.user)
+        self.recipe.calories = Decimal("310.5")
+        self.recipe.protein = Decimal("15.5")
+        self.recipe.carbohydrates = Decimal("40.4")
+        self.recipe.fat = Decimal("10.5")
+        self.recipe.save(
+            update_fields=("calories", "protein", "carbohydrates", "fat")
+        )
+        request_id = str(uuid.uuid4())
+        payload = {"confirmed": True, "request_id": request_id}
+
+        first = self.client.post(
+            self.complete_url,
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+        retry = self.client.post(
+            self.complete_url,
+            data=json.dumps(payload),
+            content_type="application/json",
+        )
+
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(first.json()["tracker_recorded"])
+        self.assertEqual(retry.status_code, 200)
+        self.assertEqual(
+            CookingLog.objects.filter(user=self.user, request_id=request_id).count(),
+            1,
+        )
+        log = CookingLog.objects.get(user=self.user, request_id=request_id)
+        self.assertEqual(log.recipe_name, self.recipe.title)
+        self.assertEqual(log.calories, 311)
+        self.assertEqual(log.protein_g, 16)
+        self.assertEqual(log.carbs_g, 40)
+        self.assertEqual(log.fat_g, 11)
 
     def test_cooking_history_is_separate_for_each_user(self):
         other_user = get_user_model().objects.create_user(username="second-recipe-user")
