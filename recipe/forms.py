@@ -43,6 +43,7 @@ class RecipeAdminForm(RecipeIngredientsValidationMixin, forms.ModelForm):
 class RecipeSubmissionForm(RecipeIngredientsValidationMixin, forms.ModelForm):
     ingredients = forms.JSONField(widget=forms.HiddenInput())
     instructions = forms.CharField(widget=forms.HiddenInput())
+    servings = forms.IntegerField(required=True, min_value=1, max_value=32767)
 
     class Meta:
         model = Recipe

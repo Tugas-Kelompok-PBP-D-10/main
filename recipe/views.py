@@ -189,7 +189,9 @@ def _recipe_submission_response(recipe, status=201, duplicate=False):
     )
 
 
-@require_POST
+@api_view(["POST"])
+@authentication_classes([TokenAuthentication, SessionAuthentication])
+@permission_classes([AllowAny])
 def submit_recipe(request):
     authentication_error = _authentication_error(
         request,
@@ -199,7 +201,7 @@ def submit_recipe(request):
         return authentication_error
 
     try:
-        submission_key = uuid.UUID(str(request.POST.get("submission_id", "")))
+        submission_key = uuid.UUID(str(request.data.get("submission_id", "")))
     except (ValueError, TypeError, AttributeError):
         return _json_error(
             "invalid_submission_id",
@@ -217,7 +219,7 @@ def submit_recipe(request):
             409,
         )
 
-    form = RecipeSubmissionForm(request.POST, request.FILES)
+    form = RecipeSubmissionForm(request.data, request.FILES)
     if not form.is_valid():
         errors = {
             field: [error["message"] for error in messages]

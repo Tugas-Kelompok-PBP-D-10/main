@@ -17,6 +17,8 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
+from rest_framework.authtoken.models import Token
+from rest_framework.test import APIClient
 from voting.models import Bookmark
 
 from .forms import RecipeAdminForm
@@ -497,7 +499,28 @@ class RecipeSubmissionTests(TestCase):
         response = self.client.post(self.url, self.payload)
 
         self.assertEqual(response.status_code, 401)
+        self.assertIn("login_url", response.json())
         self.assertEqual(Recipe.objects.count(), 0)
+
+    @patch(
+        "recipe.views.calculate_and_store_recipe_nutrition",
+        return_value={"status": "not_configured", "updated": []},
+    )
+    def test_token_authenticated_multipart_submission_does_not_require_csrf(
+        self, _nutrition
+    ):
+        token = Token.objects.create(user=self.user)
+        client = APIClient(enforce_csrf_checks=True)
+        client.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+
+        response = client.post(self.url, self.payload, format="multipart")
+
+        self.assertEqual(response.status_code, 201, response.content)
+        recipe = Recipe.objects.get(pk=response.json()["recipe"]["id"])
+        self.assertEqual(recipe.author, self.user)
+        self.assertEqual(recipe.title, self.payload["title"])
+        self.assertEqual(recipe.servings, 4)
+        self.assertEqual(recipe.instructions.splitlines(), ["Potong ayam.", "Bakar hingga matang."])
 
     @patch(
         "recipe.views.calculate_and_store_recipe_nutrition",
@@ -637,6 +660,27 @@ class RecipeSubmissionTests(TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIn("ingredients", response.json()["errors"])
+        self.assertEqual(Recipe.objects.count(), 0)
+
+    def test_required_submission_fields_are_rejected_when_blank(self):
+        self.client.force_login(self.user)
+        invalid_values = {
+            "title": "",
+            "servings": "",
+            "ingredients": "[]",
+            "instructions": "",
+        }
+
+        for field, value in invalid_values.items():
+            with self.subTest(field=field):
+                response = self.client.post(
+                    self.url,
+                    {**self.payload, field: value},
+                )
+
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()["errors"])
+
         self.assertEqual(Recipe.objects.count(), 0)
 
     def test_uploaded_image_is_validated_and_attached_to_the_recipe(self):
