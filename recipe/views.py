@@ -38,7 +38,8 @@ from rest_framework.authentication import (
     SessionAuthentication,
 )
 
-from rest_framework.permissions import AllowAny
+from rest_framework.exceptions import NotAuthenticated
+from rest_framework.permissions import AllowAny, IsAuthenticated
 
 
 
@@ -85,19 +86,21 @@ def _login_url(request, next_path=None):
     return f"{reverse('authentication:login')}?{urlencode({'next': destination})}"
 
 
-def _authentication_error(request, message="Silakan masuk untuk menyimpan interaksi resep."):
-    if request.user.is_authenticated:
-        return None
-    return JsonResponse(
-        {
-            "error": {
-                "code": "authentication_required",
-            "message": message,
-            },
-            "login_url": _login_url(request, reverse("recipe:home")),
-        },
-        status=401,
-    )
+class RecipeAuthenticatedPermission(IsAuthenticated):
+    message = "Silakan masuk terlebih dahulu untuk melanjutkan."
+
+    def has_permission(self, request, view):
+        if super().has_permission(request, view):
+            return True
+        raise NotAuthenticated(
+            detail={
+                "error": {
+                    "code": "authentication_required",
+                    "message": self.message,
+                },
+                "login_url": _login_url(request, reverse("recipe:home")),
+            }
+        )
 
 
 def _json_error(code, message, status):
@@ -191,15 +194,8 @@ def _recipe_submission_response(recipe, status=201, duplicate=False):
 
 @api_view(["POST"])
 @authentication_classes([TokenAuthentication, SessionAuthentication])
-@permission_classes([AllowAny])
+@permission_classes([RecipeAuthenticatedPermission])
 def submit_recipe(request):
-    authentication_error = _authentication_error(
-        request,
-        "Masuk terlebih dahulu untuk mengirim resep.",
-    )
-    if authentication_error:
-        return authentication_error
-
     try:
         submission_key = uuid.UUID(str(request.data.get("submission_id", "")))
     except (ValueError, TypeError, AttributeError):
@@ -408,12 +404,8 @@ def recipe_interaction_status(request, recipe_id):
     TokenAuthentication,
     SessionAuthentication,
 ])
-@permission_classes([AllowAny])
+@permission_classes([RecipeAuthenticatedPermission])
 def record_recipe_view(request, recipe_id):
-    authentication_error = _authentication_error(request)
-    if authentication_error:
-        return authentication_error
-
     recipe = _get_recipe_for_request(request, recipe_id)
     if recipe is None:
         return _json_error("recipe_not_found", "Resep tidak ditemukan.", 404)
@@ -435,12 +427,8 @@ def record_recipe_view(request, recipe_id):
     TokenAuthentication,
     SessionAuthentication,
 ])
-@permission_classes([AllowAny])
+@permission_classes([RecipeAuthenticatedPermission])
 def complete_recipe(request, recipe_id):
-    authentication_error = _authentication_error(request)
-    if authentication_error:
-        return authentication_error
-
     payload = request.data
 
     if not isinstance(payload, dict) or payload.get("confirmed") is not True:
@@ -548,12 +536,8 @@ def complete_recipe(request, recipe_id):
     TokenAuthentication,
     SessionAuthentication,
 ])
-@permission_classes([AllowAny])
+@permission_classes([RecipeAuthenticatedPermission])
 def complete_spoonacular_recipe(request, spoonacular_id):
-    authentication_error = _authentication_error(request)
-    if authentication_error:
-        return authentication_error
-
     payload = request.data
 
     if not isinstance(payload, dict) or payload.get("confirmed") is not True:
